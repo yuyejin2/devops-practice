@@ -7,7 +7,7 @@
 세 경우 모두 최종 상태는 같다. 서버에는 공개키가 등록되어 있고, 접속하는 사람은 그 짝인 개인키를 가지고 있다. 다른 점은 그 상태를 누가 만들고, 어떤 키가 사람 사이를 오가느냐다.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph C1["① 이번 실습 (007)"]
         direction LR
         A1["키 쌍 생성<br/>jump host<br/>ssh-keygen"] --> B1["공개키 등록<br/>ssh-copy-id"] --> D1["접속<br/>ssh 유저@서버"]
