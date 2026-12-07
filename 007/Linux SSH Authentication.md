@@ -140,6 +140,72 @@ chmod 600 ~/keys/server.pem
 
 보안 면에서는 이번 실습처럼 사용자가 직접 키를 만들고 개인키를 밖으로 내보내지 않는 방식이 원칙에 가깝다. 다만 사용자가 많거나 클라우드 서버를 처음 만들 때는 관리자가 키를 나눠 주는 방식도 흔히 쓴다.
 
+관리자 입장: 새 유저를 만들고 개인키로 바로 접속하게 하는 방법
+
+관리자가 새 유저를 만들고, 키 쌍을 만들어 공개키는 서버에 등록하고, 개인키는 사용자에게 전달하는 과정이다. 위에서 말한 "개인키를 전달받는 경우"가 이렇게 만들어진다. (예시 유저: devuser)
+
+① 서버에 새 유저 생성 (서버, 관리자 권한)
+
+```bash
+sudo useradd -m devuser
+sudo passwd devuser
+```
+
+* useradd -m: 유저를 만들면서 홈 디렉터리(/home/devuser)도 함께 만든다. -m이 없으면 홈 디렉터리가 생기지 않을 수 있어 키를 둘 곳(~/.ssh)이 없다.
+* passwd: 비밀번호 설정. 키로만 접속시킨다면 생략해도 되지만 sudo를 쓰게 하려면 필요하다. 접속 정보와 함께 받는 패스워드가 보통 이것이다.
+
+② 키 쌍 생성 (관리자 PC나 서버 어디서든)
+
+```bash
+ssh-keygen -t rsa -b 4096 -f devuser_key -C "devuser"
+```
+
+* -b 4096: 키 길이를 4096비트로 지정 (기본값보다 강함)
+* -f devuser_key: 기본 위치(~/.ssh/id_rsa) 대신 지정한 이름으로 저장. 관리자 자신의 키를 덮어쓰지 않으려면 꼭 지정한다.
+* -C "devuser": 공개키 끝에 붙는 메모(주석). authorized_keys에서 누구의 키인지 알아보기 쉽다.
+* 결과: devuser_key(개인키), devuser_key.pub(공개키)
+
+③ 공개키를 새 유저의 authorized_keys에 등록 (서버)
+
+```bash
+sudo mkdir -p /home/devuser/.ssh
+sudo sh -c 'cat devuser_key.pub >> /home/devuser/.ssh/authorized_keys'
+sudo chown -R devuser:devuser /home/devuser/.ssh
+sudo chmod 700 /home/devuser/.ssh
+sudo chmod 600 /home/devuser/.ssh/authorized_keys
+```
+
+* mkdir -p: .ssh 폴더 생성. 이미 있으면 그냥 넘어간다.
+* cat ... `>>`: 공개키를 authorized_keys 끝에 덧붙인다. `>`를 쓰면 기존 키가 지워진다. sudo cat ... `>>` 파일이라고 쓰면 `>>` 부분이 관리자 권한 없이 실행되어 실패하므로 sudo sh -c '...'로 감싼다.
+* chown -R devuser:devuser: 소유자를 devuser로 변경. 관리자가 만들어 root 소유로 남아 있으면 키 인증이 거부된다.
+* chmod 700 / 600: 본인만 접근할 수 있도록 권한을 좁힌다.
+
+권한이 가장 많이 실수하는 부분이다. .ssh 폴더나 authorized_keys가 다른 사람도 쓸 수 있게 열려 있거나 소유자가 다르면 SSH가 키를 무시한다. 이때 오류 없이 비밀번호만 물어보기 때문에 원인을 찾기 어렵다.
+
+ssh-copy-id를 쓰면 ③을 자동으로 해 주지만, devuser의 비밀번호로 한 번 접속할 수 있어야 한다. 관리자가 직접 넣을 때는 위처럼 수동으로 하는 경우가 많다.
+
+④ 개인키를 사용자에게 전달
+
+devuser_key 파일을 안전한 방법으로 전달한다. 메일이나 메신저에 그대로 붙여 넣는 것은 피하고, 전달 후에는 관리자 쪽에 남은 사본을 지우는 것이 원칙이다.
+
+⑤ 사용자가 개인키로 접속
+
+```bash
+chmod 600 devuser_key
+ssh -i devuser_key devuser@서버아이피
+```
+
+포트가 22번이 아니면 -p 포트를 붙인다.
+
+접속이 안 될 때 확인할 것
+
+* 서버 설정: /etc/ssh/sshd_config에서 PubkeyAuthentication yes인지 확인한다. 설정을 바꿨다면 sudo systemctl restart sshd로 재시작한다.
+* 권한과 소유자: ls -la /home/devuser/.ssh로 소유자가 devuser인지, 권한이 700/600인지 확인한다. 홈 디렉터리(/home/devuser) 자체가 다른 사람도 쓸 수 있게 열려 있어도 거부된다.
+* SELinux: SELinux가 켜진 서버에서는 폴더를 수동으로 만들면 보안 레이블이 맞지 않아 거부될 수 있다. sudo restorecon -Rv /home/devuser/.ssh로 레이블을 바로잡는다.
+* 원인 보기: ssh -v -i devuser_key devuser@서버아이피처럼 -v를 붙이면 어느 단계에서 실패하는지 자세히 나온다. 서버에서는 /var/log/secure(RHEL 계열)나 /var/log/auth.log(Ubuntu)에서 원인을 확인할 수 있다.
+
+더 안전한 방법은 사용자가 자기 PC에서 키를 만들고 공개키만 관리자에게 보내는 것이다. 그러면 관리자는 ③만 하면 되고, 개인키는 만든 사람 밖으로 나가지 않는다. 이번 실습의 방식에 더 가깝다.
+
 ## 정리
 
 이번 문제에서 중요한 것은 키를 thor 계정으로 만들고, 공개키를 각 서버의 sudo 사용자에게 등록하는 것이다.
@@ -151,6 +217,10 @@ ssh-copy-id 유저명@서버 # 공개키를 서버에 등록
 ssh 유저명@서버 # 비밀번호 없이 접속되는지 확인
 ssh -i 키파일 -p 포트 유저명@아이피 # 전달받은 개인키로 접속
 chmod 600 키파일 # 개인키 권한 설정
+sudo useradd -m 유저명 # 홈 디렉터리와 함께 유저 생성
+ssh-keygen -t rsa -b 4096 -f 키이름 -C "메모" # 이름을 지정해 키 쌍 생성
+chown -R 유저:유저 ~/.ssh # .ssh 소유자 변경
+chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys # .ssh 권한 설정
 ```
 
 배운 점: SSH 키 인증은 "개인키는 내가, 공개키는 서버가" 가지는 구조이며, 키를 직접 만들든 전달받든 서버에 공개키가 등록되어 있고 내가 짝이 맞는 개인키를 가지고 있으면 비밀번호 없이 접속할 수 있다.
